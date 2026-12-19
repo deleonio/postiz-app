@@ -67,6 +67,22 @@ type LinkedinPendingData = {
   confirmed?: boolean;
 };
 
+/**
+ * LinkedIn grants OAuth scopes per product on the developer application, and
+ * some products are exclusive to each other. Self-hosted instances connecting
+ * personal profiles through a reduced product set therefore cannot use the
+ * full default scope set. Override via LINKEDIN_SCOPES with a space- or
+ * comma-separated list, e.g. LINKEDIN_SCOPES="openid profile w_member_social".
+ */
+export function loadLinkedinScopes(defaults: string[]): string[] {
+  const env = process.env.LINKEDIN_SCOPES?.trim();
+  if (!env) {
+    return defaults;
+  }
+  const scopes = env.split(/[\s,]+/).filter(Boolean);
+  return scopes.length ? scopes : defaults;
+}
+
 @Rules(
   'LinkedIn can have maximum one attachment when selecting video, when choosing a carousel on LinkedIn minimum amount of attachment must be two, and only pictures, if uploading a video, LinkedIn can have only one attachment'
 )
@@ -76,7 +92,7 @@ export class LinkedinProvider extends SocialAbstract implements SocialProvider {
   oneTimeToken = true;
 
   isBetweenSteps = false;
-  scopes = [
+  scopes = loadLinkedinScopes([
     'openid',
     'profile',
     'w_member_social',
@@ -84,7 +100,7 @@ export class LinkedinProvider extends SocialAbstract implements SocialProvider {
     'rw_organization_admin',
     'w_organization_social',
     'r_organization_social',
-  ];
+  ]);
   override maxConcurrentJob = 8; // LinkedIn limits are daily budgets
   refreshWait = true;
   refreshRepeat = true;
@@ -240,7 +256,11 @@ export class LinkedinProvider extends SocialAbstract implements SocialProvider {
       })
     ).json();
 
-    this.checkScopes(this.scopes, scope);
+    // Some LinkedIn application configurations return the access token without
+    // a scope claim; only validate the scopes we were actually told about.
+    if (scope) {
+      this.checkScopes(this.scopes, scope);
+    }
 
     const {
       name,
@@ -254,13 +274,18 @@ export class LinkedinProvider extends SocialAbstract implements SocialProvider {
       })
     ).json();
 
-    const { vanityName } = await (
-      await fetch('https://api.linkedin.com/v2/me', {
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-        },
-      })
-    ).json();
+    // /v2/me requires r_basicprofile, which reduced product sets do not grant
+    let vanityName: string | undefined = undefined;
+    if (this.scopes.includes('r_basicprofile')) {
+      const me = await (
+        await fetch('https://api.linkedin.com/v2/me', {
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+        })
+      ).json();
+      vanityName = me?.vanityName;
+    }
 
     return {
       id,

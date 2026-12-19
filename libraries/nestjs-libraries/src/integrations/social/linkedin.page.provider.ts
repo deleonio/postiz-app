@@ -9,6 +9,7 @@ import { makeSecureId } from '@gitroom/nestjs-libraries/services/make.secure.id'
 import {
   LINKEDIN_API_VERSION,
   LinkedinProvider,
+  loadLinkedinScopes,
 } from '@gitroom/nestjs-libraries/integrations/social/linkedin.provider';
 import dayjs from 'dayjs';
 import { Integration } from '@prisma/client';
@@ -34,7 +35,7 @@ export class LinkedinPageProvider
   // LinkedIn keeps 12 months of statistics, so the previous period loads too
   analyticsPreviousPeriod = true;
   override maxConcurrentJob = 2; // LinkedIn Page has professional posting limits
-  override scopes = [
+  override scopes = loadLinkedinScopes([
     'openid',
     'profile',
     'w_member_social',
@@ -42,7 +43,7 @@ export class LinkedinPageProvider
     'rw_organization_admin',
     'w_organization_social',
     'r_organization_social',
-  ];
+  ]);
 
   override editor = 'normal' as const;
 
@@ -68,13 +69,18 @@ export class LinkedinPageProvider
       })
     ).json();
 
-    const { vanityName } = await (
-      await fetch('https://api.linkedin.com/v2/me', {
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-        },
-      })
-    ).json();
+    // /v2/me requires r_basicprofile, which reduced product sets do not grant
+    let vanityName: string | undefined = undefined;
+    if (this.scopes.includes('r_basicprofile')) {
+      const me = await (
+        await fetch('https://api.linkedin.com/v2/me', {
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+        })
+      ).json();
+      vanityName = me?.vanityName;
+    }
 
     const {
       name,
@@ -252,7 +258,11 @@ export class LinkedinPageProvider
       })
     ).json();
 
-    this.checkScopes(this.scopes, scope);
+    // Some LinkedIn application configurations return the access token without
+    // a scope claim; only validate the scopes we were actually told about.
+    if (scope) {
+      this.checkScopes(this.scopes, scope);
+    }
 
     const {
       name,
@@ -266,13 +276,18 @@ export class LinkedinPageProvider
       })
     ).json();
 
-    const { vanityName } = await (
-      await fetch('https://api.linkedin.com/v2/me', {
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-        },
-      })
-    ).json();
+    // /v2/me requires r_basicprofile, which reduced product sets do not grant
+    let vanityName: string | undefined = undefined;
+    if (this.scopes.includes('r_basicprofile')) {
+      const me = await (
+        await fetch('https://api.linkedin.com/v2/me', {
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+        })
+      ).json();
+      vanityName = me?.vanityName;
+    }
 
     // without the member id every failed lookup would share one placeholder,
     // and with it the tokens of every channel connected that way
